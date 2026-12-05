@@ -103,13 +103,12 @@ window.HistoryExplorer = (() => {
         $('history-result-title').textContent = group.label;
         $('history-result-artist').textContent = group.artist || '';
         $('history-result-summary').textContent =
-            `${plays(group.records.length)} · ${A.listeningTime(group)} · Complete loaded history, newest first · UTC${group.estimated ? ` · ${number(group.estimated)} estimated durations` : ''}${group.uncounted ? ` · ${number(group.uncounted)} excluded from statistics by scrobbl.rs` : ''}${group.unknownPlays ? ` · ${number(group.unknownPlays)} unknown durations` : ''}`;
+            `${plays(group.records.length)} · ${A.formatTime(group.ms)} · Complete loaded history, newest first · UTC${group.estimated ? ` · ${number(group.estimated)} estimated durations` : ''}`;
         $('history-search-message').textContent = 'Showing all matching plays, 100 per page.';
         renderPage();
     }
 
     function duration(ms) {
-        if (ms === null) return 'Unknown';
         const seconds = Math.floor(ms / 1000);
         return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
     }
@@ -124,12 +123,6 @@ window.HistoryExplorer = (() => {
             ['Skipped', raw.skipped],
             ['Incognito', raw.incognito_mode],
             ['Duration estimated', record.estimated ? true : null],
-            ['Duration category', record.durationKind],
-            ['Included in statistics', record.counted],
-            [
-                'Track duration',
-                record.trackDurationMs == null ? null : duration(record.trackDurationMs),
-            ],
         ].filter(([, value]) => value !== null && value !== undefined && value !== '');
         if (!values.length) return null;
         const list = node('dl', undefined, 'history-metadata');
@@ -249,7 +242,7 @@ window.HistoryExplorer = (() => {
         for (const index of Object.values(indexes)) index.clear();
         const records = [];
         for (const raw of entries) {
-            const record = A.normalizeEntry(raw, { includeUncounted: true });
+            const record = A.normalizeEntry(raw);
             if (record) records.push({ ...record, raw });
         }
         records.sort((a, b) =>
@@ -262,8 +255,8 @@ window.HistoryExplorer = (() => {
                     : 0,
         );
         hasData = records.length > 0;
-        const add = (type, label, artist, record, identity) => {
-            const key = identity || JSON.stringify([label, artist]);
+        const add = (type, label, artist, record) => {
+            const key = JSON.stringify([label, artist]);
             let group = indexes[type].get(key);
             if (!group) {
                 group = {
@@ -274,41 +267,20 @@ window.HistoryExplorer = (() => {
                     records: [],
                     ms: 0,
                     estimated: 0,
-                    unknownPlays: 0,
-                    uncounted: 0,
                 };
                 indexes[type].set(key, group);
             }
             group.records.push(record);
-            group.ms += record.ms ?? 0;
+            group.ms += record.ms;
             if (record.estimated) group.estimated++;
-            if (record.ms === null) group.unknownPlays++;
-            if (record.counted === false) group.uncounted++;
         };
         for (const record of records) {
-            add(
-                'artist',
-                record.artist,
-                null,
-                record,
-                record.artistIds ? JSON.stringify(record.artistIds) : undefined,
-            );
-            for (const [position, member] of (
-                record.artistNames ||
-                credits.get(record.artist) ||
-                []
-            ).entries()) {
-                if (member !== record.artist)
-                    add(
-                        'artist',
-                        member,
-                        null,
-                        record,
-                        record.artistIds ? JSON.stringify([record.artistIds[position]]) : undefined,
-                    );
+            add('artist', record.artist, null, record);
+            for (const member of record.artistNames || credits.get(record.artist) || []) {
+                if (member !== record.artist) add('artist', member, null, record);
             }
-            add('song', record.track, record.artist, record, record.trackId);
-            if (record.album) add('album', record.album, record.artist, record, record.albumId);
+            add('song', record.track, record.artist, record);
+            if (record.album) add('album', record.album, record.artist, record);
         }
         updateType();
         const previous = previousKey && indexes[searchType].get(previousKey);
@@ -427,11 +399,9 @@ window.HistoryExplorer = (() => {
             renderPage();
         });
     setHistory([]);
-    function openArtist(name, identity) {
+    function openArtist(name) {
         chooseType($('history-type-artist'));
-        const group =
-            indexes.artist.get(identity || JSON.stringify([name, null])) ||
-            [...indexes.artist.values()].find((item) => item.label === name);
+        const group = indexes.artist.get(JSON.stringify([name, null]));
         if (group) choose(group);
     }
     return { setHistory, openArtist };
